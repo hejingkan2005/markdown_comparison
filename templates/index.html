@@ -1,0 +1,292 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>URL to Markdown Converter</title>
+    <script src="https://unpkg.com/turndown/dist/turndown.js"></script>
+    <script src="https://unpkg.com/turndown-plugin-gfm/dist/turndown-plugin-gfm.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/marked/marked.min.js"></script>
+    <!-- Diff libraries -->
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/10.7.1/styles/github.min.css" />
+    <link rel="stylesheet" type="text/css" href="https://cdn.jsdelivr.net/npm/diff2html/bundles/css/diff2html.min.css" />
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/jsdiff/5.1.0/diff.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/diff2html/bundles/js/diff2html.min.js"></script>
+    <style>
+        body {
+            font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+            max-width: 1200px;
+            margin: 0 auto;
+            padding: 20px;
+            line-height: 1.6;
+        }
+        .container {
+            display: flex;
+            flex-direction: column;
+            gap: 20px;
+        }
+        .input-group {
+            display: flex;
+            gap: 10px;
+        }
+        input[type="text"] {
+            flex-grow: 1;
+            padding: 10px;
+            border: 1px solid #ccc;
+            border-radius: 4px;
+            font-size: 16px;
+        }
+        button {
+            padding: 10px 20px;
+            background-color: #007bff;
+            color: white;
+            border: none;
+            border-radius: 4px;
+            cursor: pointer;
+            font-size: 16px;
+        }
+        button:hover {
+            background-color: #0056b3;
+        }
+        button:disabled {
+            background-color: #ccc;
+            cursor: not-allowed;
+        }
+        .output-container {
+            display: none; /* Hidden by default, toggled via JS */
+            gap: 20px;
+            flex-wrap: wrap;
+        }
+        .output-container.active {
+            display: flex;
+        }
+        .output-section {
+            flex: 1;
+            min-width: 300px;
+            display: flex;
+            flex-direction: column;
+        }
+        .output-section h3 {
+            margin-top: 0;
+            margin-bottom: 10px;
+        }
+        textarea {
+            width: 100%;
+            height: 500px;
+            padding: 20px;
+            border-radius: 4px;
+            border: 1px solid #e1e4e8;
+            box-sizing: border-box;
+            overflow-y: auto;
+            white-space: pre-wrap;
+            background-color: #f6f8fa;
+            font-family: "SFMono-Regular", Consolas, "Liberation Mono", Menlo, Courier, monospace;
+            resize: vertical;
+        }
+        #diff-output {
+            margin-top: 20px;
+        }
+        .view-controls {
+            margin-bottom: 20px;
+            display: flex;
+            gap: 10px;
+        }
+        .view-btn {
+            padding: 8px 16px;
+            background-color: #f6f8fa;
+            border: 1px solid #e1e4e8;
+            border-radius: 4px;
+            cursor: pointer;
+            font-size: 14px;
+        }
+        .view-btn.active {
+            background-color: #007bff;
+            color: white;
+            border-color: #007bff;
+        }
+        .error {
+            color: #dc3545;
+            margin-top: 10px;
+        }
+    </style>
+</head>
+<body>
+    <h1>URL to Markdown Converter</h1>
+    <div class="container">
+        <div class="input-group">
+            <input type="text" id="urlInput" placeholder="Enter URL (e.g., https://example.com)">
+            <button id="convertBtn">Convert</button>
+        </div>
+        <div id="status"></div>
+        
+        <div class="view-controls" id="viewControls" style="display: none;">
+            <button class="view-btn active" data-view="diff">Visual Diff</button>
+            <button class="view-btn" data-view="raw">Raw Comparison</button>
+        </div>
+
+        <div id="diffView" class="view-section">
+            <div id="diff-output"></div>
+        </div>
+
+        <div id="rawView" class="output-container view-section" style="display: none;">
+            <div class="output-section">
+                <h3>Client-Side (Turndown)</h3>
+                <textarea id="output" readonly placeholder="Turndown output will appear here..."></textarea>
+            </div>
+            <div class="output-section">
+                <h3>Server-Side (Comparison)</h3>
+                <textarea id="serverOutput" readonly placeholder="Server-side output will appear here..."></textarea>
+            </div>
+        </div>
+    </div>
+
+    <script>
+        const convertBtn = document.getElementById('convertBtn');
+        const urlInput = document.getElementById('urlInput');
+        const output = document.getElementById('output');
+        const serverOutput = document.getElementById('serverOutput');
+        const status = document.getElementById('status');
+        const viewControls = document.getElementById('viewControls');
+        const diffOutput = document.getElementById('diff-output');
+        
+        // View switching logic
+        document.querySelectorAll('.view-btn').forEach(btn => {
+            btn.addEventListener('click', () => {
+                // Update buttons
+                document.querySelectorAll('.view-btn').forEach(b => b.classList.remove('active'));
+                btn.classList.add('active');
+                
+                // Update views
+                const view = btn.dataset.view;
+                if (view === 'diff') {
+                    document.getElementById('diffView').style.display = 'block';
+                    document.getElementById('rawView').style.display = 'none';
+                } else {
+                    document.getElementById('diffView').style.display = 'none';
+                    document.getElementById('rawView').style.display = 'flex';
+                }
+            });
+        });
+        
+        // Initialize Turndown service
+        const turndownService = new TurndownService({
+            headingStyle: 'atx',
+            hr: '---',
+            bulletListMarker: '-',
+            codeBlockStyle: 'fenced',
+            emDelimiter: '*'
+        });
+
+        // Use GFM plugin for tables and task lists
+        turndownService.use(turndownPluginGfm.gfm);
+
+        // Helper function to resolve relative URLs
+        function resolveRelativeUrls(html, baseUrl) {
+            const parser = new DOMParser();
+            const doc = parser.parseFromString(html, 'text/html');
+            
+            // Resolve links
+            doc.querySelectorAll('a').forEach(a => {
+                try {
+                    if (a.getAttribute('href')) {
+                        a.href = new URL(a.getAttribute('href'), baseUrl).href;
+                    }
+                } catch (e) {
+                    console.warn('Failed to resolve URL:', a.getAttribute('href'));
+                }
+            });
+
+            // Resolve images
+            doc.querySelectorAll('img').forEach(img => {
+                try {
+                    if (img.getAttribute('src')) {
+                        img.src = new URL(img.getAttribute('src'), baseUrl).href;
+                    }
+                } catch (e) {
+                    console.warn('Failed to resolve image URL:', img.getAttribute('src'));
+                }
+            });
+
+            return doc.body.innerHTML;
+        }
+
+        convertBtn.addEventListener('click', async () => {
+            const url = urlInput.value.trim();
+            if (!url) {
+                status.innerHTML = '<p class="error">Please enter a URL</p>';
+                return;
+            }
+
+            // Reset UI
+            status.innerHTML = 'Fetching content...';
+            output.value = '';
+            serverOutput.value = '';
+            convertBtn.disabled = true;
+
+            try {
+                // Fetch HTML content via our backend proxy to avoid CORS
+                const response = await fetch('/fetch-content', {
+                    method: 'POST',
+                    headers: {
+                        'Content-Type': 'application/json',
+                    },
+                    body: JSON.stringify({ url: url })
+                });
+
+                if (!response.ok) {
+                    const errorData = await response.json();
+                    throw new Error(errorData.error || 'Failed to fetch content');
+                }
+
+                const data = await response.json();
+                let htmlContent = data.html;
+                const serverMarkdown = data.server_markdown;
+
+                status.innerHTML = 'Processing content...';
+                
+                // Resolve relative URLs to absolute URLs
+                htmlContent = resolveRelativeUrls(htmlContent, url);
+
+                status.innerHTML = 'Converting to Markdown...';
+
+                // Convert HTML to Markdown using Turndown
+                const markdown = turndownService.turndown(htmlContent);
+
+                output.value = markdown;
+                serverOutput.value = serverMarkdown;
+                
+                // Normalize text to avoid false positives from line endings
+                const normalize = (text) => (text || '').replace(/\r\n/g, '\n').trim();
+                const clientText = normalize(markdown);
+                const serverText = normalize(serverMarkdown);
+
+                // Generate Diff
+                const patch = Diff.createTwoFilesPatch(
+                    'Client-Side (Turndown)', 
+                    'Server-Side (MCP)', 
+                    clientText, 
+                    serverText
+                );
+                
+                const diffHtml = Diff2Html.html(patch, {
+                    drawFileList: false,
+                    matching: 'lines',
+                    outputFormat: 'side-by-side',
+                    renderNothingWhenEmpty: false
+                });
+                
+                diffOutput.innerHTML = diffHtml;
+                
+                // Show controls and default view
+                viewControls.style.display = 'flex';
+                status.innerHTML = '';
+            } catch (error) {
+                console.error('Error:', error);
+                status.innerHTML = `<p class="error">Error: ${error.message}</p>`;
+            } finally {
+                convertBtn.disabled = false;
+            }
+        });
+    </script>
+</body>
+</html>
